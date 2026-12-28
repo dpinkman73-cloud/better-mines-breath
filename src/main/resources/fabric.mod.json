@@ -1,0 +1,2 @@
+{"schemaVersion":1,"id":"breath","version":"0.5.0","name":"Better Mines: Breath","description":"Шахты стали живее.","environment":"*",
+"entrypoints":{"main":["breath.BreathMod"],"client":["breath.BreathClient"]},"depends":{"fabricloader":">=0.11.0","fabric":"*","minecraft":"1.16.5"}}
