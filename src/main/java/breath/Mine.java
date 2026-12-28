@@ -9,9 +9,9 @@ import net.minecraft.entity.effect.StatusEffectInstance;
 import net.minecraft.entity.effect.StatusEffects;
 import net.minecraft.item.ItemStack;
 import net.minecraft.item.Items;
-import net.minecraft.nbt.CompoundTag;
-import net.minecraft.nbt.ListTag;
-import net.minecraft.nbt.StringTag;
+import net.minecraft.nbt.NbtCompound;
+import net.minecraft.nbt.NbtList;
+import net.minecraft.nbt.NbtString;
 import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.sound.SoundCategory;
@@ -34,7 +34,7 @@ public class Mine extends PersistentState {
     public Mine() { super(KEY); }
 
     @Override
-    public void fromTag(CompoundTag t) {
+    public void fromTag(NbtCompound t) {
         active = t.getBoolean("active");
         guest = t.getBoolean("guest");
         ox = t.getInt("ox");
@@ -43,7 +43,7 @@ public class Mine extends PersistentState {
     }
 
     @Override
-    public CompoundTag toTag(CompoundTag t) {
+    public NbtCompound toTag(NbtCompound t) {
         t.putBoolean("active", active);
         t.putBoolean("guest", guest);
         t.putInt("ox", ox);
@@ -124,10 +124,10 @@ public class Mine extends PersistentState {
 
     private static ItemStack note(String author, String text) {
         ItemStack book = new ItemStack(Items.WRITTEN_BOOK);
-        ListTag pages = new ListTag();
-        pages.add(StringTag.of(Text.Serializer.toJson(new LiteralText(text))));
-        book.putSubTag("title", StringTag.of("Записка"));
-        book.putSubTag("author", StringTag.of(author));
+        NbtList pages = new NbtList();
+        pages.add(NbtString.of(Text.Serializer.toJson(new LiteralText(text))));
+        book.putSubTag("title", NbtString.of("Записка"));
+        book.putSubTag("author", NbtString.of(author));
         book.putSubTag("pages", pages);
         return book;
     }
