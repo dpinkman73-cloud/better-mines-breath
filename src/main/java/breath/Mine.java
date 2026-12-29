@@ -298,8 +298,11 @@ public class Mine extends PersistentState {
         stand.setNoGravity(true);
         stand.setSilent(true);
         stand.setInvulnerable(true);
-        stand.setHideBasePlate(true);
-        stand.setShowArms(true);
+        NbtCompound standTag = new NbtCompound();
+        stand.writeCustomDataToNbt(standTag);
+        standTag.putBoolean("NoBasePlate", true);
+        standTag.putBoolean("ShowArms", true);
+        stand.readCustomDataFromNbt(standTag);
         stand.yaw = p.yaw;
         stand.headYaw = p.yaw;
 
