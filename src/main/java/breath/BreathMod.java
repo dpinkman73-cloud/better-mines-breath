@@ -41,10 +41,12 @@ public class BreathMod implements ModInitializer {
             .strength(0.8f).sounds(BlockSoundGroup.SLIME).velocityMultiplier(0.7f));
     public static final Block STONE_FLESH = new StoneFleshBlock(FabricBlockSettings.of(Material.STONE)
             .breakByTool(FabricToolTags.PICKAXES).strength(1.5f, 6.0f).sounds(BlockSoundGroup.STONE));
-
     public static final Block HEART = new HeartBlock(FabricBlockSettings.of(Material.SOIL)
             .breakByTool(FabricToolTags.PICKAXES).strength(5.0f).sounds(BlockSoundGroup.SLIME)
             .nonOpaque().luminance(s -> 7));
+    public static final Block COCOON = new CocoonBlock(FabricBlockSettings.of(Material.SOIL)
+            .strength(0.7f).sounds(BlockSoundGroup.SLIME).nonOpaque().luminance(s -> 3));
+
     public static final EntityType<ParasiteEntity> PARASITE = Registry.register(Registry.ENTITY_TYPE,
             new Identifier("breath", "parasite"),
             FabricEntityTypeBuilder.<ParasiteEntity>create(SpawnGroup.MONSTER, ParasiteEntity::new)
@@ -57,6 +59,7 @@ public class BreathMod implements ModInitializer {
                 stacks.add(new ItemStack(FLESH));
                 stacks.add(new ItemStack(STONE_FLESH));
                 stacks.add(new ItemStack(HEART));
+                stacks.add(new ItemStack(COCOON));
                 stacks.add(new ItemStack(PARASITE_EGG));
             })
             .build();
@@ -66,6 +69,7 @@ public class BreathMod implements ModInitializer {
         register("flesh", FLESH);
         register("stone_flesh", STONE_FLESH);
         register("heart", HEART);
+        register("cocoon", COCOON);
         FabricDefaultAttributeRegistry.register(PARASITE, SilverfishEntity.createSilverfishAttributes());
         Registry.register(Registry.ITEM, new Identifier("breath", "parasite_spawn_egg"), PARASITE_EGG);
 
@@ -142,3 +146,4 @@ public class BreathMod implements ModInitializer {
         Registry.register(Registry.ITEM, id, new BlockItem(block, new Item.Settings()));
     }
 }
+
