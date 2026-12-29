@@ -20,94 +20,168 @@ import net.minecraft.state.property.Properties;
 import net.minecraft.text.LiteralText;
 import net.minecraft.text.Text;
 import net.minecraft.util.math.BlockPos;
-import net.minecraft.world.Heightmap;
 import net.minecraft.world.PersistentState;
 import net.minecraft.world.World;
 
 public class Mine extends PersistentState {
     static final String KEY = "breath_mine";
-    // TUNNEL: конец лаза, END: конец зала Сердца
-    static final int TUNNEL = 150, END = 168, HEART_Z = 163, Y0 = 60;
-    boolean active, guest;
-    int ox, oz, closed = -1, stage;
+    static final int SLOT_X = 10000, SLOT_Z = 10000;
+    static final int TUNNEL = 450, END = 468, HEART_Z = 463, Y0 = 140;
+    static final int[] BRANCH_Z = {110, 240, 370};
+
+    boolean active, guest, echoPending;
+    int ox = SLOT_X, oz = SLOT_Z, closed = -1, stage, builtZ = -4, echoTimer;
+    int retX, retY = 70, retZ;
+    boolean hasReturn;
 
     public Mine() { super(KEY); }
 
-       @Override
+    @Override
     public void fromTag(NbtCompound t) {
-
         active = t.getBoolean("active");
         guest = t.getBoolean("guest");
-        ox = t.getInt("ox");
-        oz = t.getInt("oz");
+        echoPending = t.getBoolean("echoPending");
+        ox = t.contains("ox") ? t.getInt("ox") : SLOT_X;
+        oz = t.contains("oz") ? t.getInt("oz") : SLOT_Z;
         closed = t.getInt("closed");
+        stage = t.getInt("stage");
+        builtZ = t.contains("builtZ") ? t.getInt("builtZ") : END + 4;
+        echoTimer = t.getInt("echoTimer");
+        hasReturn = t.getBoolean("hasReturn");
+        retX = t.getInt("retX");
+        retY = t.contains("retY") ? t.getInt("retY") : 70;
+        retZ = t.getInt("retZ");
     }
 
     @Override
     public NbtCompound writeNbt(NbtCompound t) {
         t.putBoolean("active", active);
         t.putBoolean("guest", guest);
+        t.putBoolean("echoPending", echoPending);
         t.putInt("ox", ox);
         t.putInt("oz", oz);
         t.putInt("closed", closed);
+        t.putInt("stage", stage);
+        t.putInt("builtZ", builtZ);
+        t.putInt("echoTimer", echoTimer);
+        t.putBoolean("hasReturn", hasReturn);
+        t.putInt("retX", retX);
+        t.putInt("retY", retY);
+        t.putInt("retZ", retZ);
         return t;
     }
 
-    static int half(int z) { return z <= 14 ? 3 : z <= 80 ? 2 : z <= 120 ? 1 : z <= TUNNEL ? 0 : 4; }
-    static int height(int z) { return z <= 14 ? 5 : z <= 80 ? 4 : z <= 120 ? 3 : z <= TUNNEL ? 2 : 5; }
-    static int floor(int z) { return Y0 - Math.max(0, Math.min(z, TUNNEL) - 14) / 3; }
-    // потолок учитывает ступеньку вниз, иначе в узком лазе не пройти
-    static int top(int z) { return floor(Math.max(0, z - 1)) + height(z); }
+    static int half(int z) {
+        if (z <= 20) return 3;
+        if (z <= 190) return 2;
+        if (z <= 340) return 1;
+        if (z <= TUNNEL) return 0;
+        return 4;
+    }
 
-    private BlockPos at(int x, int y, int z) { return new BlockPos(ox + x, y, oz + z); }
+    static int height(int z) {
+        if (z <= 20) return 5;
+        if (z <= 190) return 4;
+        if (z <= 340) return 3;
+        if (z <= TUNNEL) return 2;
+        return 5;
+    }
+
+    static int floor(int z) {
+        int drop = Math.max(0, Math.min(z, TUNNEL) - 14) / 4;
+        return Math.max(12, Y0 - drop);
+    }
+
+    static int top(int z) {
+        return floor(Math.max(0, z - 1)) + height(z);
+    }
+
+    private BlockPos at(int x, int y, int z) {
+        return new BlockPos(ox + x, y, oz + z);
+    }
 
     private BlockState wall(ServerWorld w, int z) {
         float r = w.random.nextFloat();
-        if (z > 130) return (r < 0.7f ? BreathMod.FLESH : BreathMod.STONE_FLESH).getDefaultState();
-        if (z > 80 && r < 0.08f) return BreathMod.STONE_FLESH.getDefaultState();
-        if (z > 14 && r > 0.97f) return Blocks.IRON_ORE.getDefaultState();
+        if (z > 390) return (r < 0.72f ? BreathMod.FLESH : BreathMod.STONE_FLESH).getDefaultState();
+        if (z > 220 && r < 0.32f) return BreathMod.STONE_FLESH.getDefaultState();
+        if (z > 90 && r < 0.1f) return BreathMod.STONE_FLESH.getDefaultState();
+        if (z > 20 && r > 0.97f) return Blocks.IRON_ORE.getDefaultState();
         return Blocks.STONE.getDefaultState();
     }
 
+    private boolean isBranch(int z) {
+        for (int bz : BRANCH_Z) {
+            if (Math.abs(z - bz) <= 2) return true;
+        }
+        return false;
+    }
+
+    private void buildSlice(ServerWorld w, int z, String playerName) {
+        int c = Math.max(0, Math.min(END, z));
+        int f = floor(c), hw = half(c), t = top(c);
+        int sideExtra = isBranch(c) ? 7 : 0;
+        int minX = -6 - sideExtra;
+        int maxX = 6 + sideExtra;
+
+        for (int x = minX; x <= maxX; x++) {
+            for (int y = f - 3; y <= t + 3; y++) {
+                boolean mainAir = z >= 0 && z <= END && Math.abs(x) <= hw && y >= f && y < t;
+                boolean branchAir = isBranch(c) && Math.abs(x) <= hw + 5 && y >= f && y < Math.min(t, f + 3);
+                w.setBlockState(at(x, y, z), (mainAir || branchAir) ? Blocks.AIR.getDefaultState() : wall(w, c), 2);
+            }
+        }
+
+        if (z > 0 && z <= 180 && z % 9 == 0) {
+            w.setBlockState(at(-hw, f, z), Blocks.TORCH.getDefaultState());
+        }
+
+        if (z == 5) {
+            barrel(w, at(-3, f, 5), note("Бригадир", "Жила богатая и тёплая. Идём все."),
+                    new ItemStack(Items.IRON_PICKAXE), new ItemStack(Items.BREAD, 16), new ItemStack(Items.TORCH, 32));
+        } else if (z == 12) {
+            sign(w, at(1, f, 12), "Назад", "дороги нет");
+        } else if (z == 110) {
+            barrel(w, at(hw + 4, f, 110), note("Саня", "Ночью кто-то дышал. Думал, что Петрович."),
+                    new ItemStack(Items.SKELETON_SKULL), new ItemStack(Items.GOLD_INGOT, 3));
+        } else if (z == 240) {
+            barrel(w, at(-(hw + 4), f, 240), note("Петрович", "Прохода, по которому мы пришли, нет."),
+                    new ItemStack(Items.SKELETON_SKULL), new ItemStack(Items.DIAMOND, 2));
+        } else if (z == 310) {
+            barrel(w, at(1, f, 310), note("???", "Не ломай красное. А если укусило, ешь золотое яблоко."),
+                    new ItemStack(Items.SKELETON_SKULL), new ItemStack(Items.GOLDEN_APPLE));
+        } else if (z == 370) {
+            barrel(w, at(hw + 4, f, 370), note("Саня", "Оно показывает мне дом. Не верь."),
+                    new ItemStack(Items.SKELETON_SKULL));
+        } else if (z == 454) {
+            barrel(w, at(-3, f, 454), note(playerName, "День 1."));
+        } else if (z == HEART_Z - 4) {
+            sign(w, at(0, f, HEART_Z - 4), "Ударь.", "Или коснись.");
+        } else if (z == HEART_Z) {
+            w.setBlockState(at(0, f, HEART_Z), BreathMod.FLESH.getDefaultState());
+            w.setBlockState(at(0, f + 1, HEART_Z), BreathMod.HEART.getDefaultState());
+        }
+    }
+
     void build(ServerWorld w, ServerPlayerEntity p) {
-        ox = p.getBlockPos().getX();
-        oz = p.getBlockPos().getZ();
+        retX = p.getBlockPos().getX();
+        retY = p.getBlockPos().getY();
+        retZ = p.getBlockPos().getZ();
+        hasReturn = true;
+
+        ox = SLOT_X;
+        oz = SLOT_Z;
         closed = -1;
         stage = 0;
         active = true;
         guest = false;
-        for (int z = -3; z <= END + 3; z++) {
-            int c = Math.max(0, Math.min(END, z));
-            int f = floor(c), hw = half(c), t = top(c);
-            for (int x = -6; x <= 6; x++) {
-                for (int y = f - 3; y <= t + 3; y++) {
-                    boolean air = z >= 0 && z <= END && Math.abs(x) <= hw && y >= f && y < t;
-                    w.setBlockState(at(x, y, z), air ? Blocks.AIR.getDefaultState() : wall(w, c), 2);
-                }
-            }
-            if (z > 0 && z <= 80 && z % 7 == 0) {
-                w.setBlockState(at(-hw, f, z), Blocks.TORCH.getDefaultState());
-            }
+        echoPending = false;
+        echoTimer = 0;
+
+        String name = p.getName().getString();
+        for (int z = -3; z <= 45; z++) {
+            buildSlice(w, z, name);
         }
-
-        int hall = floor(END);
-        sign(w, at(1, Y0, 12), "Назад", "дороги нет");
-        sign(w, at(0, hall, HEART_Z - 4), "Ударь.", "Или коснись.");
-        w.setBlockState(at(0, hall, HEART_Z), BreathMod.FLESH.getDefaultState());
-        w.setBlockState(at(0, hall + 1, HEART_Z), BreathMod.HEART.getDefaultState());
-
-        barrel(w, at(-3, Y0, 5), note("Бригадир", "Жила богатая. Идём все."),
-                new ItemStack(Items.IRON_PICKAXE), new ItemStack(Items.BREAD, 16), new ItemStack(Items.TORCH, 32));
-        barrel(w, at(2, floor(50), 50), note("Саня", "Ночью кто-то дышал. Думал, что Петрович."),
-                new ItemStack(Items.SKELETON_SKULL), new ItemStack(Items.GOLD_INGOT, 3));
-        barrel(w, at(1, floor(105), 105), note("Петрович", "Прохода, по которому мы пришли, нет."),
-                new ItemStack(Items.SKELETON_SKULL), new ItemStack(Items.DIAMOND, 2));
-        barrel(w, at(1, floor(125), 125), note("???", "Не ломай красное. А если укусило, ешь золотое яблоко."),
-                new ItemStack(Items.SKELETON_SKULL), new ItemStack(Items.GOLDEN_APPLE));
-        barrel(w, at(1, floor(145), 145), note("Саня", "Оно показывает мне дом. Не верь."),
-                new ItemStack(Items.SKELETON_SKULL));
-        // последняя записка подписана ником самого игрока
-        barrel(w, at(-3, hall, 154), note(p.getName().getString(), "День 1."));
+        builtZ = 46;
 
         p.setSpawnPoint(World.OVERWORLD, at(0, Y0, 2), 0f, true, false);
         p.teleport(w, ox + 0.5, Y0, oz + 2.5, 0f, 0f);
@@ -141,7 +215,6 @@ public class Mine extends PersistentState {
         }
     }
 
-    // Заполняет срез прохода от краёв к центру
     private void fill(ServerWorld w, int z, int minRing) {
         int f = floor(z), hw = half(z), h = top(z) - f;
         for (int x = -hw; x <= hw; x++) {
@@ -155,7 +228,6 @@ public class Mine extends PersistentState {
         }
     }
 
-    // Игрок умер и очнулся в лагере: открываем проход заново
     private void reopen(ServerWorld w) {
         for (int z = 16; z <= closed + 1; z++) {
             for (int x = -half(z); x <= half(z); x++) {
@@ -174,13 +246,47 @@ public class Mine extends PersistentState {
 
     private boolean inside(ServerPlayerEntity p) {
         int x = p.getBlockPos().getX() - ox, z = p.getBlockPos().getZ() - oz;
-        return !p.isSpectator() && !p.isCreative() && Math.abs(x) <= 6 && z >= -3 && z <= END + 3;
+        return !p.isSpectator() && !p.isCreative() && Math.abs(x) <= 14 && z >= -3 && z <= END + 3;
     }
 
     void tick(ServerWorld w) {
         if (w.getTime() % 10 != 0) return;
+
+        if (active && builtZ <= END + 3) {
+            String fallbackName = "Игрок";
+            for (ServerPlayerEntity p : w.getPlayers()) {
+                if (inside(p)) {
+                    fallbackName = p.getName().getString();
+                    break;
+                }
+            }
+            for (int i = 0; i < 12 && builtZ <= END + 3; i++, builtZ++) {
+                buildSlice(w, builtZ, fallbackName);
+            }
+            markDirty();
+        }
+
+        if (echoPending) {
+            echoTimer -= 10;
+            if (echoTimer <= 0) {
+                for (ServerPlayerEntity p : w.getPlayers()) {
+                    if (p.isSpectator() || p.isCreative()) continue;
+                    BlockPos under = p.getBlockPos().down();
+                    if (w.getBlockState(under).isSolidBlock(w, under)) {
+                        w.setBlockState(under, BreathMod.STONE_FLESH.getDefaultState(), 2);
+                    }
+                    w.playSound(null, p.getBlockPos().down(2), SoundEvents.BLOCK_NOTE_BLOCK_BASEDRUM,
+                            SoundCategory.BLOCKS, 2.0f, 0.5f);
+                }
+                echoPending = false;
+                guest = true;
+                markDirty();
+            }
+        }
+
         if (guest) haunt(w);
         if (!active) return;
+
         int back = Integer.MAX_VALUE, front = -1;
         for (ServerPlayerEntity p : w.getPlayers()) {
             if (!inside(p)) continue;
@@ -191,26 +297,90 @@ public class Mine extends PersistentState {
         if (back == Integer.MAX_VALUE) return;
         if (closed >= 16 && back <= 14) reopen(w);
 
+        String[] quietGlitches = {
+            "§8[Сервер] §7Не удалось сохранить участок чанка (смещение Y)",
+            "§8[Сервер] §7Повторный запрос геометрии тоннеля...",
+            "§7§oБиом не определён"
+        };
+        String[] deepGlitches = {
+            "§7§oТы уверен, что вышел из того же мира?",
+            "§c§k0101§r §cНЕ ОБОРАЧИВАЙСЯ §k1010",
+            "§4§k||||§r §4ПУЛЬС СОВПАДАЕТ §k||||"
+        };
+
         for (ServerPlayerEntity p : w.getPlayers()) {
             if (!inside(p)) continue;
             int z = p.getBlockPos().getZ() - oz;
             if (closed >= 0 && z <= closed + 3) {
                 p.addStatusEffect(new StatusEffectInstance(StatusEffects.WITHER, 60, 0));
             }
-            if (z > 80 && w.random.nextInt(30) == 0) {
-                w.playSound(null, p.getBlockPos(), SoundEvents.ENTITY_RAVAGER_AMBIENT, SoundCategory.AMBIENT, 0.3f, 0.5f);
+            if (z > 90 && w.random.nextInt(28) == 0) {
+                w.playSound(null, p.getBlockPos(), SoundEvents.ENTITY_RAVAGER_AMBIENT, SoundCategory.AMBIENT, 0.35f, 0.5f);
+            }
+            // Шаги без тела сзади
+            if (z > 130 && w.random.nextInt(18) == 0) {
+                BlockPos behind = p.getBlockPos().offset(p.getHorizontalFacing().getOpposite(), 4);
+                w.playSound(null, behind, SoundEvents.BLOCK_STONE_STEP, SoundCategory.PLAYERS, 0.55f, 0.85f);
+            }
+            // Тихое гашение факела позади игрока
+            if (z > 70 && w.random.nextInt(14) == 0) {
+                BlockPos backTorch = p.getBlockPos().offset(p.getHorizontalFacing().getOpposite(), 5);
+                for (int dy = -1; dy <= 1; dy++) {
+                    BlockPos check = backTorch.up(dy);
+                    if (w.getBlockState(check).isOf(Blocks.TORCH)) {
+                        w.setBlockState(check, Blocks.AIR.getDefaultState(), 2);
+                        w.playSound(null, check, SoundEvents.BLOCK_FIRE_EXTINGUISH, SoundCategory.BLOCKS, 0.5f, 0.8f);
+                        break;
+                    }
+                }
+            }
+            // Перерождение соседнего камня
+            if (z > 85 && w.random.nextInt(9) == 0) {
+                BlockPos target = p.getBlockPos().add(
+                        w.random.nextInt(9) - 4,
+                        w.random.nextInt(5) - 1,
+                        w.random.nextInt(9) - 4
+                );
+                BlockState s = w.getBlockState(target);
+                if (s.isOf(Blocks.STONE) || s.isOf(BreathMod.STONE_FLESH)) {
+                    BlockState next = z > 300 && w.random.nextBoolean()
+                            ? BreathMod.FLESH.getDefaultState()
+                            : BreathMod.STONE_FLESH.getDefaultState();
+                    w.setBlockState(target, next, 2);
+                }
+            }
+            // Нарастающие сбои в чате
+            if (z > 100 && w.random.nextInt(32) == 0) {
+                String msg;
+                if (z < 240) {
+                    msg = quietGlitches[w.random.nextInt(quietGlitches.length)];
+                } else if (w.random.nextInt(3) == 0) {
+                    msg = "<" + p.getName().getString() + "> я всё ещё в начале тоннеля";
+                } else {
+                    msg = deepGlitches[w.random.nextInt(deepGlitches.length)];
+                }
+                p.sendMessage(new LiteralText(msg), false);
             }
         }
-        // Сердцебиение: два удара раз в две секунды
-        if (front > 110 && w.getTime() % 40 < 20) {
+
+        // Сердцебиение и пульсирующая темнота
+        if (front > 260 && w.getTime() % 40 < 20) {
             w.playSound(null, at(0, floor(END) + 1, HEART_Z), SoundEvents.BLOCK_NOTE_BLOCK_BASEDRUM,
                     SoundCategory.BLOCKS, 4f, 0.5f);
+            if (w.getTime() % 40 == 0) {
+                for (ServerPlayerEntity p : w.getPlayers()) {
+                    if (!inside(p)) continue;
+                    int z = p.getBlockPos().getZ() - oz;
+                    boolean wallNear = closed >= 0 && z <= closed + 15;
+                    if (z > 290 && (wallNear || w.random.nextInt(3) == 0)) {
+                        p.addStatusEffect(new StatusEffectInstance(StatusEffects.BLINDNESS, wallNear ? 65 : 45, 0, false, false));
+                    }
+                }
+            }
         }
 
-        // Старые дыры зарастают снова
         for (int z = Math.max(16, closed - 3); z <= closed && z < back; z++) fill(w, z, 9);
 
-        // Проход зарастает в 10 блоках за спиной, зал не трогаем
         int next = Math.max(16, closed + 1);
         if (next <= Math.min(back - 10, TUNNEL)) {
             fill(w, next, stage);
@@ -223,30 +393,34 @@ public class Mine extends PersistentState {
         }
     }
 
-    // destroyed: Сердце разбито; иначе его коснулись
     void finish(ServerWorld w, ServerPlayerEntity player, boolean destroyed) {
         if (!active) return;
         active = false;
         guest = !destroyed;
+        echoPending = destroyed;
+        echoTimer = destroyed ? 7200 : 0;
         markDirty();
         if (destroyed) petrify(w);
-        int y = w.getChunk(ox >> 4, oz >> 4)
-                .sampleHeightmap(Heightmap.Type.MOTION_BLOCKING, ox & 15, oz & 15) + 1;
+
+        double tx = hasReturn ? retX + 0.5 : player.getX();
+        double ty = hasReturn ? retY : player.getY();
+        double tz = hasReturn ? retZ + 0.5 : player.getZ();
+        BlockPos spawn = hasReturn ? new BlockPos(retX, retY, retZ) : player.getBlockPos();
+
         for (ServerPlayerEntity p : w.getPlayers()) {
             if (p != player && !inside(p)) continue;
             if (destroyed) p.removeScoreboardTag(ParasiteEntity.TAG);
-            p.setSpawnPoint(World.OVERWORLD, new BlockPos(ox, y, oz), 0f, true, false);
-            p.addStatusEffect(new StatusEffectInstance(StatusEffects.BLINDNESS, 100, 0));
-            p.teleport(w, ox + 0.5, y, oz + 0.5, 0f, 0f);
+            p.setSpawnPoint(World.OVERWORLD, spawn, 0f, true, false);
+            p.addStatusEffect(new StatusEffectInstance(StatusEffects.BLINDNESS, 100, 0, false, false));
+            p.teleport(w, tx, ty, tz, 0f, 0f);
             p.sendMessage(new LiteralText(destroyed ? "Шахта мертва. Кажется." : "Ты дома. Оно тоже."), false);
         }
     }
 
-    // Стены каменеют
     private void petrify(ServerWorld w) {
-        for (int z = -3; z <= END + 3; z++) {
+        for (int z = -3; z <= Math.min(END + 3, builtZ); z++) {
             int c = Math.max(0, Math.min(END, z));
-            for (int x = -6; x <= 6; x++) {
+            for (int x = -13; x <= 13; x++) {
                 for (int y = floor(c) - 3; y <= top(c) + 3; y++) {
                     BlockState s = w.getBlockState(at(x, y, z));
                     if (s.isOf(BreathMod.FLESH) || s.isOf(BreathMod.STONE_FLESH)) {
@@ -257,9 +431,9 @@ public class Mine extends PersistentState {
         }
     }
 
-    // Вторая концовка: изредка кто-то дышит за спиной (в среднем раз в 3 минуты)
     private void haunt(ServerWorld w) {
         for (ServerPlayerEntity p : w.getPlayers()) {
+            if (p.isSpectator() || p.isCreative()) continue;
             if (w.random.nextInt(360) != 0) continue;
             BlockPos behind = p.getBlockPos().offset(p.getHorizontalFacing().getOpposite(), 4);
             w.playSound(null, behind, SoundEvents.ENTITY_RAVAGER_AMBIENT, SoundCategory.AMBIENT, 0.6f, 0.5f);
@@ -270,6 +444,7 @@ public class Mine extends PersistentState {
     void stop() {
         active = false;
         guest = false;
+        echoPending = false;
         markDirty();
     }
 }
