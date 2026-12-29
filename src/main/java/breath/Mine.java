@@ -5,6 +5,10 @@ import net.minecraft.block.Blocks;
 import net.minecraft.block.entity.BarrelBlockEntity;
 import net.minecraft.block.entity.BlockEntity;
 import net.minecraft.block.entity.SignBlockEntity;
+import net.minecraft.entity.Entity;
+import net.minecraft.entity.EquipmentSlot;
+import net.minecraft.entity.damage.DamageSource;
+import net.minecraft.entity.decoration.ArmorStandEntity;
 import net.minecraft.entity.effect.StatusEffectInstance;
 import net.minecraft.entity.effect.StatusEffects;
 import net.minecraft.item.ItemStack;
@@ -20,8 +24,11 @@ import net.minecraft.state.property.Properties;
 import net.minecraft.text.LiteralText;
 import net.minecraft.text.Text;
 import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.Vec3d;
 import net.minecraft.world.PersistentState;
 import net.minecraft.world.World;
+
+import java.util.UUID;
 
 public class Mine extends PersistentState {
     static final String KEY = "breath_mine";
@@ -29,10 +36,14 @@ public class Mine extends PersistentState {
     static final int TUNNEL = 450, END = 468, HEART_Z = 463, Y0 = 140;
     static final int[] BRANCH_Z = {110, 240, 370};
 
-    boolean active, guest, echoPending;
-    int ox = SLOT_X, oz = SLOT_Z, closed = -1, stage, builtZ = -4, echoTimer;
+    boolean active, guest, echoPending, screamerUsed;
+    int ox = SLOT_X, oz = SLOT_Z, closed = -1, stage, builtZ = -4, echoTimer, echoWave;
     int retX, retY = 70, retZ;
     boolean hasReturn;
+
+    UUID stalkerId, stalkerTargetId;
+    int stalkerTicks;
+    String lastGlitch = "";
 
     public Mine() { super(KEY); }
 
@@ -41,12 +52,14 @@ public class Mine extends PersistentState {
         active = t.getBoolean("active");
         guest = t.getBoolean("guest");
         echoPending = t.getBoolean("echoPending");
+        screamerUsed = t.getBoolean("screamerUsed");
         ox = t.contains("ox") ? t.getInt("ox") : SLOT_X;
         oz = t.contains("oz") ? t.getInt("oz") : SLOT_Z;
         closed = t.getInt("closed");
         stage = t.getInt("stage");
         builtZ = t.contains("builtZ") ? t.getInt("builtZ") : END + 4;
         echoTimer = t.getInt("echoTimer");
+        echoWave = t.getInt("echoWave");
         hasReturn = t.getBoolean("hasReturn");
         retX = t.getInt("retX");
         retY = t.contains("retY") ? t.getInt("retY") : 70;
@@ -58,12 +71,14 @@ public class Mine extends PersistentState {
         t.putBoolean("active", active);
         t.putBoolean("guest", guest);
         t.putBoolean("echoPending", echoPending);
+        t.putBoolean("screamerUsed", screamerUsed);
         t.putInt("ox", ox);
         t.putInt("oz", oz);
         t.putInt("closed", closed);
         t.putInt("stage", stage);
         t.putInt("builtZ", builtZ);
         t.putInt("echoTimer", echoTimer);
+        t.putInt("echoWave", echoWave);
         t.putBoolean("hasReturn", hasReturn);
         t.putInt("retX", retX);
         t.putInt("retY", retY);
@@ -119,15 +134,20 @@ public class Mine extends PersistentState {
 
     private void buildSlice(ServerWorld w, int z, String playerName) {
         int c = Math.max(0, Math.min(END, z));
+        int prevC = Math.max(0, c - 1);
+        int nextC = Math.min(END, c + 1);
         int f = floor(c), hw = half(c), t = top(c);
-        int sideExtra = isBranch(c) ? 7 : 0;
-        int minX = -6 - sideExtra;
-        int maxX = 6 + sideExtra;
+        int minY = Math.min(f, Math.min(floor(prevC), floor(nextC))) - 4;
+        int maxY = Math.max(t, Math.max(top(prevC), top(nextC))) + 6;
+        int sideExtra = (isBranch(c) || isBranch(prevC) || isBranch(nextC)) ? 8 : 0;
+        int minX = -7 - sideExtra;
+        int maxX = 7 + sideExtra;
 
         for (int x = minX; x <= maxX; x++) {
-            for (int y = f - 3; y <= t + 3; y++) {
-                boolean mainAir = z >= 0 && z <= END && Math.abs(x) <= hw && y >= f && y < t;
-                boolean branchAir = isBranch(c) && Math.abs(x) <= hw + 5 && y >= f && y < Math.min(t, f + 3);
+            for (int y = minY; y <= maxY; y++) {
+                boolean insideRange = z >= 0 && z <= END;
+                boolean mainAir = insideRange && Math.abs(x) <= hw && y >= f && y < t;
+                boolean branchAir = insideRange && isBranch(c) && Math.abs(x) <= hw + 5 && y >= f && y < Math.min(t, f + 3);
                 w.setBlockState(at(x, y, z), (mainAir || branchAir) ? Blocks.AIR.getDefaultState() : wall(w, c), 2);
             }
         }
@@ -167,6 +187,7 @@ public class Mine extends PersistentState {
     }
 
     void build(ServerWorld w, ServerPlayerEntity p) {
+        clearStalker(w);
         retX = p.getBlockPos().getX();
         retY = p.getBlockPos().getY();
         retZ = p.getBlockPos().getZ();
@@ -179,7 +200,10 @@ public class Mine extends PersistentState {
         active = true;
         guest = false;
         echoPending = false;
+        screamerUsed = false;
         echoTimer = 0;
+        echoWave = 0;
+        lastGlitch = "";
 
         String name = p.getName().getString();
         for (int z = -3; z <= 45; z++) {
@@ -253,7 +277,129 @@ public class Mine extends PersistentState {
         return !p.isSpectator() && !p.isCreative() && Math.abs(x) <= 14 && z >= -3 && z <= END + 3;
     }
 
+    private static ItemStack dyedBlack(ItemStack stack) {
+        NbtCompound display = stack.getOrCreateSubTag("display");
+        display.putInt("color", 0x0b080a);
+        return stack;
+    }
+
+    private void spawnStalkerBehind(ServerWorld w, ServerPlayerEntity p) {
+        clearStalker(w);
+        Vec3d look = p.getRotationVec(1.0f);
+        Vec3d flat = new Vec3d(look.x, 0, look.z);
+        if (flat.lengthSquared() < 0.0001) flat = new Vec3d(0, 0, 1);
+        flat = flat.normalize();
+
+        double sx = p.getX() - flat.x * 2.5;
+        double sy = p.getY();
+        double sz = p.getZ() - flat.z * 2.5;
+
+        ArmorStandEntity stand = new ArmorStandEntity(w, sx, sy, sz);
+        stand.setNoGravity(true);
+        stand.setSilent(true);
+        stand.setInvulnerable(true);
+        stand.setHideBasePlate(true);
+        stand.setShowArms(true);
+        stand.yaw = p.yaw;
+        stand.headYaw = p.yaw;
+
+        ItemStack head = new ItemStack(Items.PLAYER_HEAD);
+        head.putSubTag("SkullOwner", NbtString.of(p.getName().getString()));
+        stand.equipStack(EquipmentSlot.HEAD, head);
+        stand.equipStack(EquipmentSlot.CHEST, dyedBlack(new ItemStack(Items.LEATHER_CHESTPLATE)));
+        stand.equipStack(EquipmentSlot.LEGS, dyedBlack(new ItemStack(Items.LEATHER_LEGGINGS)));
+        stand.equipStack(EquipmentSlot.FEET, dyedBlack(new ItemStack(Items.LEATHER_BOOTS)));
+
+        w.spawnEntity(stand);
+        stalkerId = stand.getUuid();
+        stalkerTargetId = p.getUuid();
+        stalkerTicks = 160;
+        screamerUsed = true;
+        markDirty();
+    }
+
+    private void clearStalker(ServerWorld w) {
+        if (stalkerId != null) {
+            Entity e = w.getEntity(stalkerId);
+            if (e != null) e.remove();
+        }
+        stalkerId = null;
+        stalkerTargetId = null;
+        stalkerTicks = 0;
+    }
+
+    private void updateStalker(ServerWorld w) {
+        if (stalkerId == null) return;
+        Entity e = w.getEntity(stalkerId);
+        ServerPlayerEntity p = stalkerTargetId == null ? null : w.getServer().getPlayerManager().getPlayer(stalkerTargetId);
+        if (e == null || p == null || !p.isAlive() || p.isSpectator() || p.isCreative()) {
+            clearStalker(w);
+            return;
+        }
+
+        Vec3d toStalker = new Vec3d(e.getX() - p.getX(), 0, e.getZ() - p.getZ());
+        Vec3d look = p.getRotationVec(1.0f);
+        Vec3d flatLook = new Vec3d(look.x, 0, look.z);
+        if (toStalker.lengthSquared() > 0.0001 && flatLook.lengthSquared() > 0.0001) {
+            double dot = toStalker.normalize().dotProduct(flatLook.normalize());
+            if (dot > 0.55) {
+                BlockPos center = p.getBlockPos();
+                for (BlockPos pos : BlockPos.iterateOutwards(center, 14, 6, 14)) {
+                    BlockState s = w.getBlockState(pos);
+                    if (s.isOf(Blocks.TORCH) || s.isOf(Blocks.WALL_TORCH)) {
+                        w.setBlockState(pos, Blocks.AIR.getDefaultState(), 2);
+                    }
+                }
+                w.playSound(null, center, SoundEvents.BLOCK_FIRE_EXTINGUISH, SoundCategory.BLOCKS, 1.8f, 0.7f);
+                w.playSound(null, center, SoundEvents.BLOCK_NOTE_BLOCK_BASEDRUM, SoundCategory.BLOCKS, 4.0f, 0.5f);
+                w.playSound(null, center, SoundEvents.ENTITY_ENDERMAN_SCREAM, SoundCategory.HOSTILE, 1.4f, 0.5f);
+                p.addStatusEffect(new StatusEffectInstance(StatusEffects.BLINDNESS, 25, 0, false, false));
+                clearStalker(w);
+                return;
+            }
+        }
+
+        stalkerTicks--;
+        if (stalkerTicks <= 0) clearStalker(w);
+    }
+
+    private void runEchoWave(ServerWorld w) {
+        for (ServerPlayerEntity p : w.getPlayers()) {
+            if (p.isSpectator() || p.isCreative()) continue;
+            BlockPos base = p.getBlockPos().down();
+            if (echoWave == 0) {
+                if (w.getBlockState(base).isSolidBlock(w, base)) {
+                    w.setBlockState(base, StoneFleshBlock.withStage(0), 2);
+                }
+                w.playSound(null, base.down(), SoundEvents.BLOCK_NOTE_BLOCK_BASEDRUM, SoundCategory.BLOCKS, 2.5f, 0.5f);
+            } else if (echoWave == 1) {
+                for (BlockPos near : BlockPos.iterateOutwards(p.getBlockPos(), 10, 4, 10)) {
+                    BlockState s = w.getBlockState(near);
+                    if (s.isOf(Blocks.TORCH) || s.isOf(Blocks.WALL_TORCH)) {
+                        w.setBlockState(near, Blocks.AIR.getDefaultState(), 2);
+                        w.playSound(null, near, SoundEvents.BLOCK_FIRE_EXTINGUISH, SoundCategory.BLOCKS, 0.9f, 0.75f);
+                    }
+                }
+                w.playSound(null, base.down(), SoundEvents.BLOCK_NOTE_BLOCK_BASEDRUM, SoundCategory.BLOCKS, 3.5f, 0.5f);
+            } else {
+                w.playSound(null, base.down(), SoundEvents.BLOCK_NOTE_BLOCK_BASEDRUM, SoundCategory.BLOCKS, 4.0f, 0.5f);
+                p.sendMessage(new LiteralText("<" + p.getName().getString() + "> я не закрывал дверь"), false);
+                p.damage(DamageSource.OUT_OF_WORLD, Float.MAX_VALUE);
+            }
+        }
+
+        echoWave++;
+        if (echoWave <= 2) {
+            echoTimer = 400;
+        } else {
+            echoPending = false;
+            guest = false;
+        }
+        markDirty();
+    }
+
     void tick(ServerWorld w) {
+        updateStalker(w);
         if (w.getTime() % 10 != 0) return;
 
         if (active && builtZ <= END + 3) {
@@ -273,18 +419,7 @@ public class Mine extends PersistentState {
         if (echoPending) {
             echoTimer -= 10;
             if (echoTimer <= 0) {
-                for (ServerPlayerEntity p : w.getPlayers()) {
-                    if (p.isSpectator() || p.isCreative()) continue;
-                    BlockPos under = p.getBlockPos().down();
-                    if (w.getBlockState(under).isSolidBlock(w, under)) {
-                        w.setBlockState(under, StoneFleshBlock.withStage(0), 2);
-                    }
-                    w.playSound(null, p.getBlockPos().down(2), SoundEvents.BLOCK_NOTE_BLOCK_BASEDRUM,
-                            SoundCategory.BLOCKS, 2.0f, 0.5f);
-                }
-                echoPending = false;
-                guest = true;
-                markDirty();
+                runEchoWave(w);
             }
         }
 
@@ -304,12 +439,16 @@ public class Mine extends PersistentState {
         String[] quietGlitches = {
             "§8[Сервер] §7Не удалось сохранить участок чанка (смещение Y)",
             "§8[Сервер] §7Повторный запрос геометрии тоннеля...",
-            "§7§oБиом не определён"
+            "§7§oБиом не определён",
+            "§8[Сервер] §7Потерян пакет освещения (сектор 04)",
+            "§7§oВысота не совпадает с картой мира"
         };
         String[] deepGlitches = {
             "§7§oТы уверен, что вышел из того же мира?",
             "§c§k0101§r §cНЕ ОБОРАЧИВАЙСЯ §k1010",
-            "§4§k||||§r §4ПУЛЬС СОВПАДАЕТ §k||||"
+            "§4§k||||§r §4ПУЛЬС СОВПАДАЕТ §k||||",
+            "§7§oСтены запомнили твои шаги",
+            "§7§oВыход был на сто блоков выше"
         };
 
         for (ServerPlayerEntity p : w.getPlayers()) {
@@ -351,16 +490,22 @@ public class Mine extends PersistentState {
                     w.setBlockState(target, next, 2);
                 }
             }
-            if (z > 100 && w.random.nextInt(32) == 0) {
+            if (z > 100 && w.random.nextInt(72) == 0) {
                 String msg;
                 if (z < 240) {
                     msg = quietGlitches[w.random.nextInt(quietGlitches.length)];
-                } else if (w.random.nextInt(3) == 0) {
+                } else if (!screamerUsed && stalkerId == null && w.random.nextInt(3) == 0) {
+                    msg = "§c§k0101§r §cНЕ ОБОРАЧИВАЙСЯ §k1010";
+                    spawnStalkerBehind(w, p);
+                } else if (w.random.nextInt(4) == 0) {
                     msg = "<" + p.getName().getString() + "> я всё ещё в начале тоннеля";
                 } else {
                     msg = deepGlitches[w.random.nextInt(deepGlitches.length)];
                 }
-                p.sendMessage(new LiteralText(msg), false);
+                if (!msg.equals(lastGlitch)) {
+                    lastGlitch = msg;
+                    p.sendMessage(new LiteralText(msg), false);
+                }
             }
         }
 
@@ -395,10 +540,12 @@ public class Mine extends PersistentState {
 
     void finish(ServerWorld w, ServerPlayerEntity player, boolean destroyed) {
         if (!active) return;
+        clearStalker(w);
         active = false;
         guest = !destroyed;
         echoPending = destroyed;
-        echoTimer = destroyed ? 7200 : 0;
+        echoTimer = destroyed ? 1800 : 0;
+        echoWave = 0;
         markDirty();
         if (destroyed) petrify(w);
 
@@ -420,8 +567,8 @@ public class Mine extends PersistentState {
     private void petrify(ServerWorld w) {
         for (int z = -3; z <= Math.min(END + 3, builtZ); z++) {
             int c = Math.max(0, Math.min(END, z));
-            for (int x = -13; x <= 13; x++) {
-                for (int y = floor(c) - 3; y <= top(c) + 3; y++) {
+            for (int x = -15; x <= 15; x++) {
+                for (int y = floor(c) - 4; y <= top(c) + 6; y++) {
                     BlockState s = w.getBlockState(at(x, y, z));
                     if (s.isOf(BreathMod.FLESH) || s.isOf(BreathMod.STONE_FLESH)) {
                         w.setBlockState(at(x, y, z), Blocks.STONE.getDefaultState(), 2);
@@ -445,6 +592,11 @@ public class Mine extends PersistentState {
         active = false;
         guest = false;
         echoPending = false;
+        echoWave = 0;
+        stalkerId = null;
+        stalkerTargetId = null;
+        stalkerTicks = 0;
         markDirty();
     }
 }
+
