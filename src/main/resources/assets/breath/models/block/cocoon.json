@@ -1,0 +1,20 @@
+{
+  "textures": {
+    "body": "breath:block/heart",
+    "particle": "breath:block/flesh"
+  },
+  "elements": [
+    {
+      "from": [3, 0, 3],
+      "to": [13, 12, 13],
+      "faces": {
+        "north": { "uv": [2, 2, 14, 14], "texture": "#body" },
+        "south": { "uv": [2, 2, 14, 14], "texture": "#body" },
+        "east":  { "uv": [2, 2, 14, 14], "texture": "#body" },
+        "west":  { "uv": [2, 2, 14, 14], "texture": "#body" },
+        "up":    { "uv": [2, 2, 14, 14], "texture": "#body" },
+        "down":  { "uv": [2, 2, 14, 14], "texture": "#body" }
+      }
+    }
+  ]
+}
