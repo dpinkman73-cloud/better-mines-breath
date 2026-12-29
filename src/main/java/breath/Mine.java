@@ -102,9 +102,10 @@ public class Mine extends PersistentState {
 
     private BlockState wall(ServerWorld w, int z) {
         float r = w.random.nextFloat();
-        if (z > 390) return (r < 0.72f ? BreathMod.FLESH : BreathMod.STONE_FLESH).getDefaultState();
-        if (z > 220 && r < 0.32f) return BreathMod.STONE_FLESH.getDefaultState();
-        if (z > 90 && r < 0.1f) return BreathMod.STONE_FLESH.getDefaultState();
+        if (z > 390) return r < 0.72f ? BreathMod.FLESH.getDefaultState() : StoneFleshBlock.withStage(2);
+        if (z > 290 && r < 0.45f) return StoneFleshBlock.withStage(w.random.nextFloat() < 0.65f ? 2 : 1);
+        if (z > 180 && r < 0.30f) return StoneFleshBlock.withStage(w.random.nextFloat() < 0.55f ? 1 : 0);
+        if (z > 75 && r < 0.14f) return StoneFleshBlock.withStage(0);
         if (z > 20 && r > 0.97f) return Blocks.IRON_ORE.getDefaultState();
         return Blocks.STONE.getDefaultState();
     }
@@ -222,7 +223,7 @@ public class Mine extends PersistentState {
                 int ring = Math.min(hw - Math.abs(x), Math.min(y, h - 1 - y));
                 BlockState s = w.getBlockState(at(x, f + y, z));
                 if (ring <= minRing && (s.isAir() || s.isOf(Blocks.TORCH))) {
-                    w.setBlockState(at(x, f + y, z), BreathMod.STONE_FLESH.getDefaultState());
+                    w.setBlockState(at(x, f + y, z), StoneFleshBlock.withStage(Math.min(2, stage)));
                 }
             }
         }
@@ -273,7 +274,7 @@ public class Mine extends PersistentState {
                     if (p.isSpectator() || p.isCreative()) continue;
                     BlockPos under = p.getBlockPos().down();
                     if (w.getBlockState(under).isSolidBlock(w, under)) {
-                        w.setBlockState(under, BreathMod.STONE_FLESH.getDefaultState(), 2);
+                        w.setBlockState(under, StoneFleshBlock.withStage(0), 2);
                     }
                     w.playSound(null, p.getBlockPos().down(2), SoundEvents.BLOCK_NOTE_BLOCK_BASEDRUM,
                             SoundCategory.BLOCKS, 2.0f, 0.5f);
@@ -317,12 +318,10 @@ public class Mine extends PersistentState {
             if (z > 90 && w.random.nextInt(28) == 0) {
                 w.playSound(null, p.getBlockPos(), SoundEvents.ENTITY_RAVAGER_AMBIENT, SoundCategory.AMBIENT, 0.35f, 0.5f);
             }
-            // Шаги без тела сзади
             if (z > 130 && w.random.nextInt(18) == 0) {
                 BlockPos behind = p.getBlockPos().offset(p.getHorizontalFacing().getOpposite(), 4);
                 w.playSound(null, behind, SoundEvents.BLOCK_STONE_STEP, SoundCategory.PLAYERS, 0.55f, 0.85f);
             }
-            // Тихое гашение факела позади игрока
             if (z > 70 && w.random.nextInt(14) == 0) {
                 BlockPos backTorch = p.getBlockPos().offset(p.getHorizontalFacing().getOpposite(), 5);
                 for (int dy = -1; dy <= 1; dy++) {
@@ -334,7 +333,6 @@ public class Mine extends PersistentState {
                     }
                 }
             }
-            // Перерождение соседнего камня
             if (z > 85 && w.random.nextInt(9) == 0) {
                 BlockPos target = p.getBlockPos().add(
                         w.random.nextInt(9) - 4,
@@ -342,14 +340,14 @@ public class Mine extends PersistentState {
                         w.random.nextInt(9) - 4
                 );
                 BlockState s = w.getBlockState(target);
-                if (s.isOf(Blocks.STONE) || s.isOf(BreathMod.STONE_FLESH)) {
-                    BlockState next = z > 300 && w.random.nextBoolean()
-                            ? BreathMod.FLESH.getDefaultState()
-                            : BreathMod.STONE_FLESH.getDefaultState();
+                if (s.isOf(Blocks.STONE)) {
+                    w.setBlockState(target, StoneFleshBlock.withStage(0), 2);
+                } else if (s.isOf(BreathMod.STONE_FLESH)) {
+                    int st = s.get(StoneFleshBlock.STAGE);
+                    BlockState next = st < 2 ? StoneFleshBlock.withStage(st + 1) : BreathMod.FLESH.getDefaultState();
                     w.setBlockState(target, next, 2);
                 }
             }
-            // Нарастающие сбои в чате
             if (z > 100 && w.random.nextInt(32) == 0) {
                 String msg;
                 if (z < 240) {
@@ -363,7 +361,6 @@ public class Mine extends PersistentState {
             }
         }
 
-        // Сердцебиение и пульсирующая темнота
         if (front > 260 && w.getTime() % 40 < 20) {
             w.playSound(null, at(0, floor(END) + 1, HEART_Z), SoundEvents.BLOCK_NOTE_BLOCK_BASEDRUM,
                     SoundCategory.BLOCKS, 4f, 0.5f);
