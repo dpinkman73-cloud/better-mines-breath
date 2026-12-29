@@ -144,15 +144,18 @@ public class Mine extends PersistentState {
         } else if (z == 110) {
             barrel(w, at(hw + 4, f, 110), note("Саня", "Ночью кто-то дышал. Думал, что Петрович."),
                     new ItemStack(Items.SKELETON_SKULL), new ItemStack(Items.GOLD_INGOT, 3));
+            w.setBlockState(at(hw + 3, f, 111), BreathMod.COCOON.getDefaultState(), 2);
         } else if (z == 240) {
             barrel(w, at(-(hw + 4), f, 240), note("Петрович", "Прохода, по которому мы пришли, нет."),
                     new ItemStack(Items.SKELETON_SKULL), new ItemStack(Items.DIAMOND, 2));
+            w.setBlockState(at(-(hw + 3), f, 241), BreathMod.COCOON.getDefaultState(), 2);
         } else if (z == 310) {
             barrel(w, at(1, f, 310), note("???", "Не ломай красное. А если укусило, ешь золотое яблоко."),
                     new ItemStack(Items.SKELETON_SKULL), new ItemStack(Items.GOLDEN_APPLE));
         } else if (z == 370) {
             barrel(w, at(hw + 4, f, 370), note("Саня", "Оно показывает мне дом. Не верь."),
                     new ItemStack(Items.SKELETON_SKULL));
+            w.setBlockState(at(hw + 3, f, 371), BreathMod.COCOON.getDefaultState(), 2);
         } else if (z == 454) {
             barrel(w, at(-3, f, 454), note(playerName, "День 1."));
         } else if (z == HEART_Z - 4) {
