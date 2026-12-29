@@ -1,1 +1,22 @@
-{"variants": {"": [{"model": "breath:block/stone_flesh_0"}, {"model": "breath:block/stone_flesh_1"}, {"model": "breath:block/stone_flesh_2"}]}}
+{
+  "variants": {
+    "stage=0": [
+      { "model": "breath:block/stone_flesh_0" },
+      { "model": "breath:block/stone_flesh_0", "y": 90 },
+      { "model": "breath:block/stone_flesh_0", "y": 180 },
+      { "model": "breath:block/stone_flesh_0", "y": 270 }
+    ],
+    "stage=1": [
+      { "model": "breath:block/stone_flesh_1" },
+      { "model": "breath:block/stone_flesh_1", "y": 90 },
+      { "model": "breath:block/stone_flesh_1", "y": 180 },
+      { "model": "breath:block/stone_flesh_1", "y": 270 }
+    ],
+    "stage=2": [
+      { "model": "breath:block/stone_flesh_2" },
+      { "model": "breath:block/stone_flesh_2", "y": 90 },
+      { "model": "breath:block/stone_flesh_2", "y": 180 },
+      { "model": "breath:block/stone_flesh_2", "y": 270 }
+    ]
+  }
+}
