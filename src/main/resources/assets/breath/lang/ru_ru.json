@@ -1,1 +1,8 @@
-{"block.breath.flesh": "Живая плоть", "block.breath.stone_flesh": "Камень", "entity.breath.parasite": "Паразит", "item.breath.parasite_spawn_egg": "Яйцо призыва паразита", "block.breath.heart": "Сердце"}
+{
+  "itemGroup.breath.main": "Better Mines: Breath",
+  "block.breath.flesh": "Living Flesh",
+  "block.breath.stone_flesh": "Stone",
+  "entity.breath.parasite": "Parasite",
+  "item.breath.parasite_spawn_egg": "Parasite Spawn Egg",
+  "block.breath.heart": "Heart"
+}
