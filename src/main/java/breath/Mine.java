@@ -34,7 +34,8 @@ public class Mine extends PersistentState {
     public Mine() { super(KEY); }
 
        @Override
-    public void readNbt(NbtCompound t) {
+    public void fromTag(NbtCompound t) {
+
         active = t.getBoolean("active");
         guest = t.getBoolean("guest");
         ox = t.getInt("ox");
